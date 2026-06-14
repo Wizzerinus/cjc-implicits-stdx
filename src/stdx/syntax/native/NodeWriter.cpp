@@ -501,6 +501,24 @@ flatbuffers::Offset<NodeFormat::FuncBody> NodeWriter::SerializeFuncBody(AstFuncB
     }
     auto fbParamList = NodeFormat::CreateFuncParamList(
         builder, fbNodeBasePaList, &leftParenPos, builder.CreateVector(vecNode), &rightParenPos);
+    // Serialize implicit param list
+    flatbuffers::Offset<NodeFormat::FuncParamList> fbImplicitParamList;
+    if (funcBody->implicitParamList.has_value()) {
+        auto implicitParamList = funcBody->implicitParamList.value().get();
+        auto fbNodeBaseImplList = SerializeNodeBase(implicitParamList);
+        auto implLeftParenPos = FlatPosCreateHelper(implicitParamList->leftParenPos);
+        auto implRightParenPos = FlatPosCreateHelper(implicitParamList->rightParenPos);
+        std::vector<flatbuffers::Offset<NodeFormat::FuncParam>> implVecNode;
+        for (auto& param : implicitParamList->params) {
+            auto nPtr = param.get();
+            match (*nPtr)([&, this](const MacroExpandParam& mep) { implVecNode.push_back(SerializeMacroExpandParam(&mep)); },
+                [&, this]() { implVecNode.push_back(SerializeFuncParam(param)); });
+        }
+        fbImplicitParamList = NodeFormat::CreateFuncParamList(
+            builder, fbNodeBaseImplList, &implLeftParenPos, builder.CreateVector(implVecNode), &implRightParenPos);
+    }
+    // Serialize using pos
+    auto usingPos = FlatPosCreateHelper(funcBody->usingPos.has_value() ? funcBody->usingPos.value() : Cangjie::Position{});
     // Serialize FuncBlock
     auto bodyPtr = (funcBody->body).get();
     auto arrowPos = FlatPosCreateHelper(funcBody->doubleArrowPos);
@@ -510,7 +528,7 @@ flatbuffers::Offset<NodeFormat::FuncBody> NodeWriter::SerializeFuncBody(AstFuncB
     auto fbBody = SerializeBlock(bodyPtr);
     auto fbGeneric = SerializeGeneric(funcBody->generic.get());
     return NodeFormat::CreateFuncBody(
-        builder, fbNodeBaseFnBody, fbParamList, &arrowPos, &colonPos, fbRetType, hasBody, fbBody, fbGeneric);
+        builder, fbNodeBaseFnBody, fbParamList, fbImplicitParamList, &usingPos, &arrowPos, &colonPos, fbRetType, hasBody, fbBody, fbGeneric);
 }
 
 flatbuffers::Offset<NodeFormat::DeclBase> NodeWriter::SerializeDeclBase(AstDecl decl)
@@ -666,10 +684,22 @@ flatbuffers::Offset<NodeFormat::Type> NodeWriter::SerializeFuncType(AstType type
     auto fbTypeVec =
         FlatVectorCreateHelper<NodeFormat::Type, Type, AstType>(funcType->paramTypes, &NodeWriter::SerializeType);
     auto rightParenPos = FlatPosCreateHelper(funcType->rightParenPos);
+    // Serialize using type
+    flatbuffers::Offset<NodeFormat::FuncTypeUsing> fbUsingType;
+    if (funcType->usingType.has_value()) {
+        auto usingType = funcType->usingType.value().get();
+        auto utUsingPos = FlatPosCreateHelper(usingType->usingPos);
+        auto utLeftParenPos = FlatPosCreateHelper(usingType->leftParenPos);
+        auto fbUtTypeVec = FlatVectorCreateHelper<NodeFormat::Type, Type, AstType>(
+            usingType->paramTypes, &NodeWriter::SerializeType);
+        auto utRightParenPos = FlatPosCreateHelper(usingType->rightParenPos);
+        fbUsingType = NodeFormat::CreateFuncTypeUsing(
+            builder, &utUsingPos, &utLeftParenPos, fbUtTypeVec, &utRightParenPos);
+    }
     auto arrowPos = FlatPosCreateHelper(funcType->arrowPos);
     auto fbRetType = SerializeType(funcType->retType.get());
     auto fbFuncType = NodeFormat::CreateFuncType(
-        builder, fbTypeBase, &leftParenPos, fbTypeVec, &rightParenPos, &arrowPos, fbRetType, funcType->isC);
+        builder, fbTypeBase, &leftParenPos, fbTypeVec, &rightParenPos, fbUsingType, &arrowPos, fbRetType, funcType->isC);
     return NodeFormat::CreateType(builder, fbTypeBase, NodeFormat::AnyType_FUNC_TYPE, fbFuncType.Union());
 }
 
